@@ -375,6 +375,15 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     parser.addChoiceOption("capture-system-keys", "capture system key combos", m_CaptureSysKeysModeMap.keys());
     parser.addChoiceOption("video-codec", "video codec", m_VideoCodecMap.keys());
     parser.addChoiceOption("video-decoder", "video decoder", m_VideoDecoderMap.keys());
+#ifdef Q_OS_DARWIN
+    const QMap<QString, StreamingPreferences::RendererSelection> rendererMap = {
+        {"auto", StreamingPreferences::RS_AUTO},
+        {"vulkan", StreamingPreferences::RS_VULKAN},
+        {"metal", StreamingPreferences::RS_METAL},
+        {"avsamplebufferdisplaylayer", StreamingPreferences::RS_AVSBDL},
+    };
+    parser.addChoiceOption("renderer", "video renderer", rendererMap.keys());
+#endif
 
     if (!parser.parse(args)) {
         parser.showError(parser.errorText());
@@ -509,6 +518,11 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     if (parser.isSet("video-decoder")) {
         preferences->videoDecoderSelection = mapValue(m_VideoDecoderMap, parser.getChoiceOptionValue("video-decoder"));
     }
+#ifdef Q_OS_DARWIN
+    if (parser.isSet("renderer")) {
+        preferences->rendererSelection = mapValue(rendererMap, parser.getChoiceOptionValue("renderer"));
+    }
+#endif
 
     // This method will not return and terminates the process if --version or
     // --help is specified

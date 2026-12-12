@@ -40,6 +40,15 @@ You can follow development on our [Discord server](https://moonlight-stream.org/
 
 Hosting for Moonlight's Debian and L4T package repositories is graciously provided for free by [Cloudsmith](https://cloudsmith.com).
 
+## Stream diagnostics
+
+On macOS, `stream --renderer metal` selects Metal for that launch. The
+other choices are `auto`, `vulkan`, and `avsamplebufferdisplaylayer`.
+
+After disconnecting, use `python3 scripts/export-video-stats.py` to print
+the final statistics from the newest Mac log. Pass a log path to read a
+specific run or `--output <file>` to write only the statistics to a new file.
+
 ## Building
 
 ### Windows Build Requirements
