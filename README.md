@@ -48,6 +48,11 @@ other choices are `auto`, `vulkan`, and `avsamplebufferdisplaylayer`.
 After disconnecting, use `python3 scripts/export-video-stats.py` to print
 the final statistics from the newest Mac log. Pass a log path to read a
 specific run or `--output <file>` to write only the statistics to a new file.
+Run `python3 scripts/export-video-stats.py --watch <directory>` on the Mac
+to export each completed statistics block to a separate report. Choose an
+existing directory. An already exported block is skipped on subsequent runs.
+Add `--send-to user@host` to copy the reports to `~/moonlight-stats/` on a
+trusted, already authorized SSH host. Only the extracted metrics are sent.
 
 ## Building
 
