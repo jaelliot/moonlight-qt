@@ -223,6 +223,15 @@ private:
     int m_GamepadMask;
     GamepadState m_GamepadState[MAX_GAMEPADS];
     QSet<uint32_t> m_KeysDown;
+#ifdef Q_OS_MACOS
+    bool refreshClipboardOffer();
+    bool pasteMacClipboard();
+    void discardMacClipboardOffer();
+
+    bool m_NativeClipboardVDown = false;
+    bool m_MacClipboardOfferPending = false;
+    qint64 m_MacClipboardRevision = -1;
+#endif
     bool m_FakeMouseCaptureActive;
     bool m_KeyboardCaptureActive;
     QString m_OldIgnoreDevices;

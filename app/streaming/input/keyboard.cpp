@@ -202,6 +202,36 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         return;
     }
 
+#ifdef Q_OS_MACOS
+    const auto macModifiers = event->keysym.mod;
+    const bool macCommand = (macModifiers & KMOD_GUI) && !(macModifiers & (KMOD_CTRL | KMOD_ALT));
+    const bool streamFocused = SDL_GetKeyboardFocus() == m_Window;
+    if (event->state == SDL_PRESSED && event->keysym.sym == SDLK_w && macCommand &&
+            (macModifiers & KMOD_SHIFT) && streamFocused) {
+        Session::get()->disconnectFromStream();
+        return;
+    }
+
+    const bool plainMacCommand = macCommand && !(macModifiers & KMOD_SHIFT) && streamFocused;
+    if (event->state == SDL_PRESSED && plainMacCommand &&
+            (event->keysym.sym == SDLK_c || event->keysym.sym == SDLK_x) &&
+            LiSupportsClipboardPaste() && !LiSupportsClipboardOwnership()) {
+        discardMacClipboardOffer();
+    }
+
+    if (event->keysym.sym == SDLK_v) {
+        const bool handledNativePaste = std::exchange(m_NativeClipboardVDown, false);
+        if (event->state == SDL_RELEASED && handledNativePaste) {
+            return;
+        }
+
+        if (event->state == SDL_PRESSED && plainMacCommand && pasteMacClipboard()) {
+            m_NativeClipboardVDown = true;
+            return;
+        }
+    }
+#endif
+
     // Check for our special key combos
     if ((event->state == SDL_PRESSED) &&
             (event->keysym.mod & KMOD_CTRL) &&

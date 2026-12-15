@@ -66,6 +66,7 @@
 #include "backend/computermanager.h"
 #include "backend/systemproperties.h"
 #include "streaming/session.h"
+#include "streaming/sessioncontrol.h"
 #include "settings/streamingpreferences.h"
 #include "gui/sdlgamepadkeynavigation.h"
 
@@ -455,6 +456,22 @@ void configureSignalHandlers()
 
 int main(int argc, char *argv[])
 {
+#ifdef HAVE_LOCAL_SESSION_CONTROL
+    if (argc > 1 && QByteArray(argv[1]) == "session") {
+        if (argc != 3 && argc != 4) {
+            std::fputs("Usage: Moonlight session status|focus|disconnect [stream-id]\n", stderr);
+            return 1;
+        }
+        QCoreApplication app(argc, argv);
+        QByteArray request(argv[2]);
+        if (argc == 4) {
+            request += ' ';
+            request += argv[3];
+        }
+        return SessionControl::call(request);
+    }
+#endif
+
     SDL_SetMainReady();
 
     // Set the app version for the QCommandLineParser's showVersion() command

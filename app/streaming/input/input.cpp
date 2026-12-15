@@ -271,6 +271,10 @@ SdlInputHandler::~SdlInputHandler()
 void SdlInputHandler::setWindow(SDL_Window *window)
 {
     m_Window = window;
+#ifdef Q_OS_MACOS
+    // Record the existing Mac clipboard before forwarding the first remote input.
+    refreshClipboardOffer();
+#endif
 }
 
 void SdlInputHandler::notifyFocusLost()
@@ -290,6 +294,9 @@ void SdlInputHandler::notifyFocusLost()
 
 void SdlInputHandler::notifyFocusGained()
 {
+#ifdef Q_OS_MACOS
+    refreshClipboardOffer();
+#endif
 }
 
 bool SdlInputHandler::isCaptureActive()

@@ -156,6 +156,7 @@ win32:!winrt {
     CONFIG += discord-rpc
 }
 macx {
+    SOURCES += streaming/input/macclipboard.mm
     !disable-prebuilts {
         LIBS += -lssl.3 -lcrypto.3 -lexpat -lavcodec.63 -lavutil.61 -lswscale.10 -lopus.0 -lSDL2 -lSDL2_ttf -lplacebo
         CONFIG += discord-rpc libplacebo
@@ -167,6 +168,7 @@ macx {
 
 SOURCES += \
     backend/nvaddress.cpp \
+    streaming/sessioncontrol.cpp \
     backend/nvapp.cpp \
     cli/pair.cpp \
     main.cpp \

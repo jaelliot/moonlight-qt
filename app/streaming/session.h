@@ -126,6 +126,7 @@ public:
 
     void setShouldExit(bool quitHostApp = false);
     void disconnectToSettings();
+    void disconnectFromStream();
 
 signals:
     void stageStarting(QString stage);
@@ -264,6 +265,7 @@ private:
     QStringList m_LaunchWarnings;
     bool m_ShouldExit;
     bool m_OpenSettingsAfterStream = false;
+    bool m_KeepHostAppRunning = false;
 
     bool m_AsyncConnectionSuccess;
     int m_PortTestResults;
