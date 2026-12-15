@@ -1,4 +1,5 @@
 #include "session.h"
+#include "sessioncontrol.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
 #include "backend/richpresencemanager.h"
@@ -28,6 +29,8 @@
 #define SDL_CODE_GAMECONTROLLER_SET_MOTION_EVENT_STATE 103
 #define SDL_CODE_GAMECONTROLLER_SET_CONTROLLER_LED 104
 #define SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS 105
+#define SDL_CODE_DISCONNECT_TO_SETTINGS 106
+#define SDL_CODE_DISCONNECT_STREAM 108
 
 #include <openssl/rand.h>
 
@@ -1264,6 +1267,8 @@ private:
     {
         // Only quit the running app if our session terminated gracefully
         bool shouldQuit =
+                !m_Session->m_OpenSettingsAfterStream &&
+                !m_Session->m_KeepHostAppRunning &&
                 !m_Session->m_UnexpectedTermination &&
                 m_Session->m_Preferences->quitAppAfter;
 
@@ -1272,7 +1277,7 @@ private:
             emit m_Session->quitStarting();
         }
         else {
-            emit m_Session->sessionFinished(m_Session->m_PortTestResults);
+            emit m_Session->sessionFinished(m_Session->m_PortTestResults, m_Session->m_OpenSettingsAfterStream);
         }
 
         // The video decoder must already be destroyed, since it could
@@ -1295,7 +1300,7 @@ private:
             }
 
             // Session is finished now
-            emit m_Session->sessionFinished(m_Session->m_PortTestResults);
+            emit m_Session->sessionFinished(m_Session->m_PortTestResults, false);
         }
 
         // Exit the entire program if requested
@@ -1777,7 +1782,23 @@ void Session::setShouldExit(bool quitHostApp)
     m_ShouldExit = true;
 }
 
-void Session::start()
+void Session::disconnectToSettings()
+{
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_DISCONNECT_TO_SETTINGS;
+    SDL_PushEvent(&event);
+}
+
+void Session::disconnectFromStream()
+{
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_DISCONNECT_STREAM;
+    SDL_PushEvent(&event);
+}
+
+void Session::start(bool enableSettingsShortcut)
 {
     // Wait for any old session to finish cleanup
     s_ActiveSessionSemaphore.acquire();
@@ -1787,7 +1808,7 @@ void Session::start()
 
     // Initialize the gamepad code with our preferences
     // NB: m_InputHandler must be initialize before starting the connection.
-    m_InputHandler = new SdlInputHandler(*m_Preferences, m_StreamConfig.width, m_StreamConfig.height);
+    m_InputHandler = new SdlInputHandler(*m_Preferences, m_StreamConfig.width, m_StreamConfig.height, enableSettingsShortcut);
 
     // Kick off the async connection thread then return to the caller to pump the event loop
     auto thread = new AsyncConnectionStartThread(this);
@@ -1991,6 +2012,13 @@ void Session::exec()
 
     // Switch to async logging mode when we enter the SDL loop
     StreamUtils::enterAsyncLoggingMode();
+    SessionControl::publishStream(true);
+#ifdef HAVE_LOCAL_SESSION_CONTROL
+    // Publish only from the process that is actually streaming. A second
+    // idle app window must not claim the endpoint from a CLI-launched stream.
+    SessionControl::Listener sessionControl;
+    sessionControl.start();
+#endif
 
     // Hijack this thread to be the SDL main thread. We have to do this
     // because we want to suspend all Qt processing until the stream is over.
@@ -2035,6 +2063,27 @@ void Session::exec()
 
         case SDL_USEREVENT:
             switch (event.user.code) {
+            case SDL_CODE_DISCONNECT_TO_SETTINGS:
+                m_OpenSettingsAfterStream = true;
+                goto DispatchDeferredCleanup;
+
+            case SDL_CODE_DISCONNECT_STREAM:
+                m_KeepHostAppRunning = true;
+                goto DispatchDeferredCleanup;
+
+            case SessionControl::EventCode:
+                if (SessionControl::isCurrentStream(reinterpret_cast<quintptr>(event.user.data1))) {
+                    if (reinterpret_cast<quintptr>(event.user.data2) == SessionControl::Disconnect) {
+                        m_KeepHostAppRunning = true;
+                        goto DispatchDeferredCleanup;
+                    }
+                    if (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_MINIMIZED) {
+                        SDL_RestoreWindow(m_Window);
+                    }
+                    SDL_RaiseWindow(m_Window);
+                }
+                break;
+
             case SDL_CODE_FRAME_READY:
                 if (m_VideoDecoder != nullptr) {
                     m_VideoDecoder->renderFrameOnMainThread();
@@ -2076,6 +2125,15 @@ void Session::exec()
         case SDL_WINDOWEVENT:
             // Early handling of some events
             switch (event.window.event) {
+            case SDL_WINDOWEVENT_CLOSE:
+                if (event.window.windowID == SDL_GetWindowID(m_Window)) {
+#ifdef Q_OS_MACOS
+                    m_KeepHostAppRunning = true;
+#endif
+                    SDL_FlushEvent(SDL_QUIT);
+                    goto DispatchDeferredCleanup;
+                }
+                break;
             case SDL_WINDOWEVENT_FOCUS_LOST:
                 if (m_Preferences->muteOnFocusLoss) {
                     m_AudioMuted = true;
@@ -2340,6 +2398,7 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    SessionControl::publishStream(false);
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
 

@@ -59,7 +59,7 @@ Item {
         window.visible = true
     }
 
-    function sessionFinished(portTestResult)
+    function sessionFinished(portTestResult, openSettings)
     {
         if (portTestResult !== 0 && portTestResult !== -1 && streamSegueErrorDialog.text) {
             streamSegueErrorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.")
@@ -70,7 +70,7 @@ Item {
 
         // Pop the StreamSegue off the stack if this is a GUI-based app launch
         if (!quitAfter) {
-            stackView.pop()
+            stackView.pop(openSettings ? StackView.Immediate : StackView.PopTransition)
         }
 
         if (quitAfter && !streamSegueErrorDialog.text) {
@@ -88,6 +88,8 @@ Item {
             if (streamSegueErrorDialog.text) {
                 streamSegueErrorDialog.quitAfter = quitAfter
                 streamSegueErrorDialog.open()
+            } else if (openSettings) {
+                window.openSettings()
             }
         }
     }
@@ -138,7 +140,7 @@ Item {
             gc()
 
             // Run the streaming session to completion
-            session.start()
+            session.start(!quitAfter)
         }
     }
 
@@ -153,14 +155,15 @@ Item {
             // with Session.exec() which requires no concurrent
             // gamepad usage.
             hintText.text = qsTr("Tip:") + " " + qsTr("Press %1 to disconnect your session").arg(SdlGamepadKeyNavigation.getConnectedGamepads() > 0 ?
-                                                  qsTr("Start+Select+L1+R1") : qsTr("Ctrl+Alt+Shift+Q"))
+                                                  qsTr("Start+Select+L1+R1") :
+                                                  (Qt.platform.os === "osx" ? qsTr("Command+Shift+W") : qsTr("Ctrl+Alt+Shift+Q")))
 
             // Stop GUI gamepad usage now
             SdlGamepadKeyNavigation.disable()
 
             // Initialize the session and probe for host/client capabilities
             if (!session.initialize(window)) {
-                sessionFinished(0);
+                sessionFinished(0, false);
                 sessionReadyForDeletion();
                 return;
             }

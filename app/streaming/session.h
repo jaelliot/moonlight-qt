@@ -103,7 +103,7 @@ public:
     virtual ~Session();
 
     Q_INVOKABLE bool initialize(QQuickWindow* qtWindow);
-    Q_INVOKABLE void start();
+    Q_INVOKABLE void start(bool enableSettingsShortcut);
     Q_INVOKABLE void interrupt();
     Q_PROPERTY(QStringList launchWarnings MEMBER m_LaunchWarnings NOTIFY launchWarningsChanged);
 
@@ -125,6 +125,8 @@ public:
     void flushWindowEvents();
 
     void setShouldExit(bool quitHostApp = false);
+    void disconnectToSettings();
+    void disconnectFromStream();
 
 signals:
     void stageStarting(QString stage);
@@ -137,7 +139,7 @@ signals:
 
     void quitStarting();
 
-    void sessionFinished(int portTestResult);
+    void sessionFinished(int portTestResult, bool openSettings);
 
     // Emitted after sessionFinished() when the session is ready to be destroyed
     void readyForDeletion();
@@ -262,6 +264,8 @@ private:
     int m_FlushingWindowEventsRef;
     QStringList m_LaunchWarnings;
     bool m_ShouldExit;
+    bool m_OpenSettingsAfterStream = false;
+    bool m_KeepHostAppRunning = false;
 
     bool m_AsyncConnectionSuccess;
     int m_PortTestResults;

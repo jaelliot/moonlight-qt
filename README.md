@@ -20,7 +20,25 @@ You can follow development on our [Discord server](https://moonlight-stream.org/
  - Gamepad support with force feedback and motion controls for up to 16 players
  - Support for both pointer capture (for games) and direct mouse control (for remote desktop)
  - Support for passing system-wide keyboard shortcuts like Alt+Tab to the host
- 
+ - Ctrl+Alt+Shift+P opens Settings from a desktop stream and leaves the host app running
+
+On macOS, **Command+Shift+W** or the streaming window’s close button disconnects
+and leaves the host application running. The local client also accepts
+`Moonlight session status`, `Moonlight session focus`, and
+`Moonlight session disconnect`. An IDE can pass the identifier returned by
+`status` to either action to avoid acting on a different stream after reconnect.
+
+### macOS clipboard paste
+
+Copy text in a Mac app, focus the stream window, and press **Command+V**. The
+clipboard prototype supports up to 16 KiB of plain UTF-8 text from the Mac to a
+compatible Linux X11 host with `native_clipboard_paste` enabled. It sends the
+text when you press Paste. With X11 clipboard ownership tracking enabled,
+copying on Ubuntu after the Mac clipboard was detected makes Ubuntu’s selection
+take precedence. A paste with no new Mac content uses the current Ubuntu
+clipboard. A host without native clipboard support receives the regular key
+shortcut.
+
 ## Downloads
 - [Windows, macOS, and Steam Link](https://github.com/moonlight-stream/moonlight-qt/releases)
 - [Snap (for Ubuntu-based Linux distros)](https://snapcraft.io/moonlight)

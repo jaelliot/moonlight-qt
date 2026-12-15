@@ -7,7 +7,7 @@
 
 #include <QtGlobal>
 
-SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, int streamHeight)
+SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, int streamHeight, bool enableSettingsShortcut)
     : m_MultiController(prefs.multiController),
       m_GamepadMouse(prefs.gamepadMouse),
       m_SwapMouseButtons(prefs.swapMouseButtons),
@@ -82,6 +82,11 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     m_SpecialKeyCombos[KeyComboQuit].keyCode = SDLK_q;
     m_SpecialKeyCombos[KeyComboQuit].scanCode = SDL_SCANCODE_Q;
     m_SpecialKeyCombos[KeyComboQuit].enabled = true;
+
+    m_SpecialKeyCombos[KeyComboOpenSettings].keyCombo = KeyComboOpenSettings;
+    m_SpecialKeyCombos[KeyComboOpenSettings].keyCode = SDLK_p;
+    m_SpecialKeyCombos[KeyComboOpenSettings].scanCode = SDL_SCANCODE_P;
+    m_SpecialKeyCombos[KeyComboOpenSettings].enabled = enableSettingsShortcut && WMUtils::isRunningDesktopEnvironment();
 
     m_SpecialKeyCombos[KeyComboUngrabInput].keyCombo = KeyComboUngrabInput;
     m_SpecialKeyCombos[KeyComboUngrabInput].keyCode = SDLK_z;
@@ -266,6 +271,10 @@ SdlInputHandler::~SdlInputHandler()
 void SdlInputHandler::setWindow(SDL_Window *window)
 {
     m_Window = window;
+#ifdef Q_OS_MACOS
+    // Record the existing Mac clipboard before forwarding the first remote input.
+    refreshClipboardOffer();
+#endif
 }
 
 void SdlInputHandler::notifyFocusLost()
@@ -285,6 +294,9 @@ void SdlInputHandler::notifyFocusLost()
 
 void SdlInputHandler::notifyFocusGained()
 {
+#ifdef Q_OS_MACOS
+    refreshClipboardOffer();
+#endif
 }
 
 bool SdlInputHandler::isCaptureActive()
