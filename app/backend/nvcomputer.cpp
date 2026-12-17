@@ -23,6 +23,7 @@
 #define SER_REMOTEPORT "remoteport"
 #define SER_MANUALADDR "manualaddress"
 #define SER_MANUALPORT "manualport"
+#define SER_PREFERMANUALADDR "prefermanualaddress"
 #define SER_IPV6ADDR "ipv6address"
 #define SER_IPV6PORT "ipv6port"
 #define SER_APPLIST "apps"
@@ -44,6 +45,7 @@ NvComputer::NvComputer(QSettings& settings)
                                   settings.value(SER_IPV6PORT, QVariant(DEFAULT_HTTP_PORT)).toUInt());
     this->manualAddress = NvAddress(settings.value(SER_MANUALADDR).toString(),
                                     settings.value(SER_MANUALPORT, QVariant(DEFAULT_HTTP_PORT)).toUInt());
+    this->preferManualAddress = settings.value(SER_PREFERMANUALADDR, false).toBool();
     this->serverCert = QSslCertificate(settings.value(SER_SRVCERT).toByteArray());
     this->isNvidiaServerSoftware = settings.value(SER_NVIDIASOFTWARE).toBool();
 
@@ -97,6 +99,7 @@ void NvComputer::serialize(QSettings& settings, bool serializeApps) const
     settings.setValue(SER_IPV6PORT, ipv6Address.port());
     settings.setValue(SER_MANUALADDR, manualAddress.address());
     settings.setValue(SER_MANUALPORT, manualAddress.port());
+    settings.setValue(SER_PREFERMANUALADDR, preferManualAddress);
     settings.setValue(SER_SRVCERT, serverCert.toPem());
     settings.setValue(SER_NVIDIASOFTWARE, isNvidiaServerSoftware);
 
@@ -122,6 +125,7 @@ bool NvComputer::isEqualSerialized(const NvComputer &that) const
            this->remoteAddress == that.remoteAddress &&
            this->ipv6Address == that.ipv6Address &&
            this->manualAddress == that.manualAddress &&
+           this->preferManualAddress == that.preferManualAddress &&
            this->serverCert == that.serverCert &&
            this->isNvidiaServerSoftware == that.isNvidiaServerSoftware &&
            this->appList == that.appList;
@@ -494,7 +498,10 @@ QVector<NvAddress> NvComputer::uniqueAddresses() const
     QReadLocker readLocker(&lock);
     QVector<NvAddress> uniqueAddressList;
 
-    // Start with addresses correctly ordered
+    if (preferManualAddress) {
+        uniqueAddressList.append(manualAddress);
+    }
+
     uniqueAddressList.append(activeAddress);
     uniqueAddressList.append(localAddress);
     uniqueAddressList.append(remoteAddress);

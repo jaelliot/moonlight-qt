@@ -86,7 +86,9 @@ void Session::clStageFailed(int stage, int errorCode)
 {
     // Perform the port test now, while we're on the async connection thread and not blocking the UI.
     unsigned int portFlags = LiGetPortFlagsFromStage(stage);
-    s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+    if (portFlags && s_ActiveSession->m_Preferences->detectNetworkBlocking) {
+        s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+    }
 
     char failingPorts[128];
     LiStringifyPortFlags(portFlags, ", ", failingPorts, sizeof(failingPorts));
@@ -96,7 +98,9 @@ void Session::clStageFailed(int stage, int errorCode)
 void Session::clConnectionTerminated(int errorCode)
 {
     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
-    s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+    if (portFlags && s_ActiveSession->m_Preferences->detectNetworkBlocking) {
+        s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+    }
 
     // Display the termination dialog if this was not intended
     switch (errorCode) {
@@ -1583,6 +1587,7 @@ void Session::notifyMouseEmulationMode(bool enabled)
 {
     m_MouseEmulationRefCount += enabled ? 1 : -1;
     SDL_assert(m_MouseEmulationRefCount >= 0);
+    m_StatusOverlayUntil = 0;
 
     // We re-use the status update overlay for mouse mode notification
     if (m_MouseEmulationRefCount > 0) {
@@ -1592,6 +1597,16 @@ void Session::notifyMouseEmulationMode(bool enabled)
     else {
         m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, false);
     }
+}
+
+void Session::showStatusMessage(const QString& message)
+{
+    if (m_MouseEmulationRefCount > 0) {
+        return;
+    }
+    m_OverlayManager.updateOverlayText(Overlay::OverlayStatusUpdate, message.toUtf8().constData());
+    m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, true);
+    m_StatusOverlayUntil = SDL_GetTicks() + 2500;
 }
 
 class AsyncConnectionStartThread : public QThread
@@ -1647,6 +1662,7 @@ bool Session::startConnectionAsync()
 
     try {
         NvHTTP http(m_Computer);
+        m_StreamHostAddress = http.address().address();
         http.startApp(m_Computer->currentGameId != 0 ? "resume" : "launch",
                       m_Computer->isNvidiaServerSoftware,
                       m_App.id, &m_StreamConfig,
@@ -1663,7 +1679,7 @@ bool Session::startConnectionAsync()
         return false;
     }
 
-    QByteArray hostnameStr = m_Computer->activeAddress.address().toUtf8();
+    QByteArray hostnameStr = m_StreamHostAddress.toUtf8();
     QByteArray siAppVersion = m_Computer->appVersion.toUtf8();
 
     SERVER_INFORMATION hostInfo;
@@ -1896,7 +1912,7 @@ void Session::exec()
 #ifdef Q_OS_DARWIN
     std::string windowName = QString(m_Computer->name).toStdString();
 #else
-    std::string windowName = QString(m_Computer->name + " - Moonlight").toStdString();
+    const auto windowName = QString(m_Computer->name + " - RenderSeat").toStdString();
 #endif
 
     m_Window = SDL_CreateWindow(windowName.c_str(),
@@ -2012,7 +2028,7 @@ void Session::exec()
 
     // Switch to async logging mode when we enter the SDL loop
     StreamUtils::enterAsyncLoggingMode();
-    SessionControl::publishStream(true);
+    SessionControl::publishStream(m_Computer->uuid, m_Computer->name, m_App.id, m_App.name, m_StreamHostAddress);
 #ifdef HAVE_LOCAL_SESSION_CONTROL
     // Publish only from the process that is actually streaming. A second
     // idle app window must not claim the endpoint from a CLI-launched stream.
@@ -2024,6 +2040,10 @@ void Session::exec()
     // because we want to suspend all Qt processing until the stream is over.
     SDL_Event event;
     for (;;) {
+        if (m_StatusOverlayUntil && SDL_TICKS_PASSED(SDL_GetTicks(), m_StatusOverlayUntil)) {
+            m_StatusOverlayUntil = 0;
+            m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, false);
+        }
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform
         // support to block on events rather than polling on Windows, macOS, X11,
@@ -2073,6 +2093,14 @@ void Session::exec()
 
             case SessionControl::EventCode:
                 if (SessionControl::isCurrentStream(reinterpret_cast<quintptr>(event.user.data1))) {
+                    if (reinterpret_cast<quintptr>(event.user.data2) == SessionControl::ViewShared) {
+#ifdef Q_OS_MACOS
+                        if (SessionControl::hasSharedFrame()) {
+                            showStatusMessage(tr("Current view shared. Control+Option+Shift+U clears it"));
+                        }
+#endif
+                        break;
+                    }
                     if (reinterpret_cast<quintptr>(event.user.data2) == SessionControl::Disconnect) {
                         m_KeepHostAppRunning = true;
                         goto DispatchDeferredCleanup;
@@ -2253,6 +2281,9 @@ void Session::exec()
 
             // Fall through
         case SDL_RENDER_DEVICE_RESET:
+#ifdef Q_OS_MACOS
+            SessionControl::resetRenderer();
+#endif
 
             if (event.type != SDL_WINDOWEVENT) {
                 SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
@@ -2398,7 +2429,7 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
-    SessionControl::publishStream(false);
+    SessionControl::clearStream();
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
 

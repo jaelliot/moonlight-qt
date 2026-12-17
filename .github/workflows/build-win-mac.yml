@@ -29,7 +29,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           submodules: 'recursive'
           fetch-depth: 1
@@ -45,7 +45,7 @@ jobs:
           npm install --global create-dmg
 
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           cache: true
           set-env: ${{ runner.os != 'Windows' }}
@@ -56,7 +56,7 @@ jobs:
 
       - name: Install Qt ARM64 (Windows)
         if: runner.os == 'Windows'
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           cache: true
           set-env: false
@@ -92,7 +92,7 @@ jobs:
           }
 
       - name: Upload Binaries (Windows x64)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: runner.os == 'Windows'
         with:
           name: Moonlight-${{ runner.os }}-x64-${{ env.CI_VERSION }}
@@ -100,7 +100,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Binaries (Windows arm64)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: runner.os == 'Windows'
         with:
           name: Moonlight-${{ runner.os }}-arm64-${{ env.CI_VERSION }}
@@ -108,16 +108,16 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Binaries (macOS)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: runner.os == 'macOS'
         with:
-          name: Moonlight-${{ runner.os }}-${{ env.CI_VERSION }}
+          name: RenderSeat-${{ runner.os }}-${{ env.CI_VERSION }}
           path: build/installer-Release/*.dmg
           compression-level: 0
           if-no-files-found: error
 
       - name: Upload Symbols
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: zDevDbgSyms-${{ runner.os }}-${{ env.CI_VERSION }}
           path: |

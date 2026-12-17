@@ -459,11 +459,18 @@ int main(int argc, char *argv[])
 #ifdef HAVE_LOCAL_SESSION_CONTROL
     if (argc > 1 && QByteArray(argv[1]) == "session") {
         if (argc != 3 && argc != 4) {
-            std::fputs("Usage: Moonlight session status|focus|disconnect [stream-id]\n", stderr);
+            std::fputs("Usage: Moonlight session status|status-json|watch|build-json|focus|disconnect|view [stream-id]\n", stderr);
             return 1;
         }
         QCoreApplication app(argc, argv);
         QByteArray request(argv[2]);
+        if (request == "watch" && argc == 3) {
+            return SessionControl::watch();
+        }
+        if (request == "build-json" && argc == 3) {
+            std::printf("{\"version\":\"%s\",\"build_revision\":\"%s\"}\n", VERSION_STR, RENDERSEAT_BUILD_REVISION);
+            return 0;
+        }
         if (argc == 4) {
             request += ' ';
             request += argv[3];
@@ -816,6 +823,7 @@ int main(int argc, char *argv[])
     }
 
     QGuiApplication app(argc, argv);
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("RenderSeat"));
 
 #ifdef Q_OS_DARWIN
     // macOS defaults "Keyboard navigation" to text fields and lists only, which
@@ -1092,6 +1100,7 @@ int main(int argc, char *argv[])
 
     if (hasGUI) {
         engine.rootContext()->setContextProperty("initialView", initialView);
+        engine.rootContext()->setContextProperty("renderSeatBuildRevision", QStringLiteral(RENDERSEAT_BUILD_REVISION));
         engine.rootContext()->setContextProperty("isGuiLaunch", commandLineParserResult == GlobalCommandLineParser::NormalStartRequested);
 
         // Load the main.qml file

@@ -8,6 +8,7 @@
 #include <SDL_syswm.h>
 #include <Limelight.h>
 #include "streaming/session.h"
+#include "streaming/sessioncontrol.h"
 #include "streaming/streamutils.h"
 #include "path.h"
 
@@ -24,7 +25,16 @@ extern "C" {
 
 #include <QtGlobal>
 
+#include <atomic>
+#include <memory>
 #include <math.h>
+
+struct MetalPresentationCounters
+{
+    std::atomic<uint64_t> submitted{0};
+    std::atomic<uint64_t> superseded{0};
+    std::atomic<uint64_t> presented{0};
+};
 
 struct CscParams
 {
@@ -65,6 +75,7 @@ public:
           m_HwContext(nullptr),
           m_MetalLayer(nullptr),
           m_MetalDisplayLink(nullptr),
+          m_MetalDisplayLinkDelegate(nullptr),
           m_LatestUnrenderedFrame(nullptr),
           m_FrameLock(SDL_CreateMutex()),
           m_FrameReady(SDL_CreateCond()),
@@ -90,6 +101,14 @@ public:
     { @autoreleasepool {
         // Stop the display link and free associated state
         stopDisplayLink();
+        const auto stats = *presentationStats();
+        if (stats.submitted != 0) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Metal frames: %llu submitted, %llu superseded, %llu presented",
+                        static_cast<unsigned long long>(stats.submitted),
+                        static_cast<unsigned long long>(stats.superseded),
+                        static_cast<unsigned long long>(stats.presented));
+        }
         av_frame_free(&m_LatestUnrenderedFrame);
         SDL_DestroyCond(m_FrameReady);
         SDL_DestroyMutex(m_FrameLock);
@@ -191,6 +210,7 @@ public:
         m_LastFrameHeight = frame->height;
         m_LastDrawableWidth = drawableWidth;
         m_LastDrawableHeight = drawableHeight;
+        m_VideoBounds = QRect(dst.x, dst.y, dst.w, dst.h);
 
         return true;
     }
@@ -480,6 +500,15 @@ public:
     // Caller frees frame after we return
     virtual void renderFrameIntoDrawable(AVFrame* frame, id<CAMetalDrawable> drawable)
     { @autoreleasepool {
+        // Keep render-state changes and drawing on the same thread. When the
+        // display link is active, the pacer only hands frames to its callback.
+        if (!updateVideoRegionSizeForFrame(frame)) {
+            SDL_Event event = {};
+            event.type = SDL_RENDER_DEVICE_RESET;
+            SDL_PushEvent(&event);
+            return;
+        }
+
         std::array<CVMetalTextureRef, MAX_VIDEO_PLANES> cvMetalTextures;
         size_t planes = getFramePlaneCount(frame);
         SDL_assert(planes <= MAX_VIDEO_PLANES);
@@ -490,23 +519,13 @@ public:
             }
         }
 
-        // Prepare a render pass to render into the next drawable
-        auto renderPassDescriptor = [MTLRenderPassDescriptor renderPassDescriptor];
-        renderPassDescriptor.colorAttachments[0].texture = drawable.texture;
-        renderPassDescriptor.colorAttachments[0].loadAction = MTLLoadActionClear;
-        renderPassDescriptor.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
-        renderPassDescriptor.colorAttachments[0].storeAction = MTLStoreActionStore;
         auto commandBuffer = [m_CommandQueue commandBuffer];
-        auto renderEncoder = [commandBuffer renderCommandEncoderWithDescriptor:renderPassDescriptor];
-
-        // Bind textures and buffers then draw the video region
-        [renderEncoder setRenderPipelineState:m_VideoPipelineState];
+        std::array<id<MTLTexture>, MAX_VIDEO_PLANES> textures;
         if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
             for (size_t i = 0; i < planes; i++) {
-                [renderEncoder setFragmentTexture:CVMetalTextureGetTexture(cvMetalTextures[i]) atIndex:i];
+                textures[i] = CVMetalTextureGetTexture(cvMetalTextures[i]);
             }
             [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer>) {
-                // Free textures after completion of rendering per CVMetalTextureCache requirements
                 for (size_t i = 0; i < planes; i++) {
                     CFRelease(cvMetalTextures[i]);
                 }
@@ -514,61 +533,111 @@ public:
         }
         else {
             for (size_t i = 0; i < planes; i++) {
-                [renderEncoder setFragmentTexture:mapPlaneForSoftwareFrame(frame, i) atIndex:i];
+                textures[i] = mapPlaneForSoftwareFrame(frame, i);
             }
         }
-        [renderEncoder setFragmentBuffer:m_CscParamsBuffer offset:0 atIndex:0];
-        [renderEncoder setVertexBuffer:m_VideoVertexBuffer offset:0 atIndex:0];
-        [renderEncoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
 
-        // Now draw any overlays that are enabled
+        // Keep one set of overlays for the displayed frame and any requested copy.
+        std::array<id<MTLTexture>, Overlay::OverlayMax> overlays;
+        SDL_AtomicLock(&m_OverlayLock);
         for (int i = 0; i < Overlay::OverlayMax; i++) {
-            id<MTLTexture> overlayTexture = nullptr;
+            overlays[i] = [m_OverlayTextures[i] retain];
+        }
+        SDL_AtomicUnlock(&m_OverlayLock);
 
-            // Try to acquire a reference on the overlay texture
-            SDL_AtomicLock(&m_OverlayLock);
-            overlayTexture = [m_OverlayTextures[i] retain];
-            SDL_AtomicUnlock(&m_OverlayLock);
+        const auto draw = [&](id<MTLTexture> target) {
+            auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            pass.colorAttachments[0].texture = target;
+            pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+            pass.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            auto renderEncoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
+            [renderEncoder setRenderPipelineState:m_VideoPipelineState];
+            for (size_t i = 0; i < planes; i++) {
+                [renderEncoder setFragmentTexture:textures[i] atIndex:i];
+            }
+            [renderEncoder setFragmentBuffer:m_CscParamsBuffer offset:0 atIndex:0];
+            [renderEncoder setVertexBuffer:m_VideoVertexBuffer offset:0 atIndex:0];
+            [renderEncoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
 
-            if (overlayTexture) {
-                SDL_FRect renderRect = {};
-                if (i == Overlay::OverlayStatusUpdate) {
-                    // Bottom Left
-                    renderRect.x = 0;
-                    renderRect.y = 0;
+            for (int i = 0; i < Overlay::OverlayMax; i++) {
+                auto overlayTexture = overlays[i];
+                if (overlayTexture) {
+                    SDL_FRect renderRect = {};
+                    if (i == Overlay::OverlayStatusUpdate) {
+                        // Bottom Left
+                        renderRect.x = 0;
+                        renderRect.y = 0;
+                    }
+                    else if (i == Overlay::OverlayDebug) {
+                        // Top left
+                        renderRect.x = 0;
+                        renderRect.y = m_LastDrawableHeight - overlayTexture.height;
+                    }
+
+                    renderRect.w = overlayTexture.width;
+                    renderRect.h = overlayTexture.height;
+
+                    // Convert screen space to normalized device coordinates
+                    StreamUtils::screenSpaceToNormalizedDeviceCoords(&renderRect, m_LastDrawableWidth, m_LastDrawableHeight);
+
+                    Vertex verts[] =
+                    {
+                        { { renderRect.x, renderRect.y, 0.0f, 1.0f }, { 0.0f, 1.0f } },
+                        { { renderRect.x, renderRect.y+renderRect.h, 0.0f, 1.0f }, { 0.0f, 0} },
+                        { { renderRect.x+renderRect.w, renderRect.y, 0.0f, 1.0f }, { 1.0f, 1.0f} },
+                        { { renderRect.x+renderRect.w, renderRect.y+renderRect.h, 0.0f, 1.0f }, { 1.0f, 0} },
+                    };
+
+                    [renderEncoder setRenderPipelineState:m_OverlayPipelineState];
+                    [renderEncoder setFragmentTexture:overlayTexture atIndex:0];
+                    [renderEncoder setVertexBytes:verts length:sizeof(verts) atIndex:0];
+                    [renderEncoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:SDL_arraysize(verts)];
+
                 }
-                else if (i == Overlay::OverlayDebug) {
-                    // Top left
-                    renderRect.x = 0;
-                    renderRect.y = m_LastDrawableHeight - overlayTexture.height;
-                }
+            }
 
-                renderRect.w = overlayTexture.width;
-                renderRect.h = overlayTexture.height;
+            [renderEncoder endEncoding];
+        };
 
-                // Convert screen space to normalized device coordinates
-                StreamUtils::screenSpaceToNormalizedDeviceCoords(&renderRect, m_LastDrawableWidth, m_LastDrawableHeight);
-
-                Vertex verts[] =
-                {
-                    { { renderRect.x, renderRect.y, 0.0f, 1.0f }, { 0.0f, 1.0f } },
-                    { { renderRect.x, renderRect.y+renderRect.h, 0.0f, 1.0f }, { 0.0f, 0} },
-                    { { renderRect.x+renderRect.w, renderRect.y, 0.0f, 1.0f }, { 1.0f, 1.0f} },
-                    { { renderRect.x+renderRect.w, renderRect.y+renderRect.h, 0.0f, 1.0f }, { 1.0f, 0} },
-                };
-
-                [renderEncoder setRenderPipelineState:m_OverlayPipelineState];
-                [renderEncoder setFragmentTexture:overlayTexture atIndex:0];
-                [renderEncoder setVertexBytes:verts length:sizeof(verts) atIndex:0];
-                [renderEncoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:SDL_arraysize(verts)];
-
-                [overlayTexture release];
+        draw(drawable.texture);
+        const auto request = SessionControl::takeFrameRequest(drawable.texture.pixelFormat == MTLPixelFormatBGRA8Unorm);
+        if (request) {
+            const auto width = drawable.texture.width;
+            const auto height = drawable.texture.height;
+            auto descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                width:width height:height mipmapped:NO];
+            descriptor.storageMode = MTLStorageModeShared;
+            descriptor.usage = MTLTextureUsageRenderTarget;
+            auto readback = [m_MetalLayer.device newTextureWithDescriptor:descriptor];
+            if (readback) {
+                draw(readback);
+                const auto video = m_VideoBounds;
+                [drawable addPresentedHandler:^(id<MTLDrawable> presented) {
+                    if (presented.presentedTime <= 0) {
+                        return;
+                    }
+                    QImage image(static_cast<int>(width), static_cast<int>(height), QImage::Format_ARGB32_Premultiplied);
+                    if (!image.isNull()) {
+                        [readback getBytes:image.bits() bytesPerRow:image.bytesPerLine()
+                                fromRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0];
+                        SessionControl::publishFrame(*request, std::move(image), video, presented.presentedTime);
+                    }
+                }];
+                [readback release];
             }
         }
-
-        [renderEncoder endEncoding];
+        for (auto overlay : overlays) {
+            [overlay release];
+        }
 
         // Flip to the newly rendered buffer
+        const auto counters = m_PresentationCounters;
+        [drawable addPresentedHandler:^(id<MTLDrawable> presented) {
+            if (presented.presentedTime > 0) {
+                counters->presented.fetch_add(1, std::memory_order_relaxed);
+            }
+        }];
         [commandBuffer presentDrawable:drawable];
         [commandBuffer commit];
 
@@ -579,19 +648,11 @@ public:
     // Caller frees frame after we return
     virtual void renderFrame(AVFrame* frame) override
     { @autoreleasepool {
-        // Handle changes to the frame's colorspace from last time we rendered
+        m_PresentationCounters->submitted.fetch_add(1, std::memory_order_relaxed);
+        // A colorspace transition can replace the layer's drawable format, so
+        // apply it before requesting a drawable or restarting the display link.
         if (!updateColorSpaceForFrame(frame)) {
-            // Trigger the main thread to recreate the decoder
-            SDL_Event event;
-            event.type = SDL_RENDER_DEVICE_RESET;
-            SDL_PushEvent(&event);
-            return;
-        }
-
-        // Handle changes to the video size or drawable size
-        if (!updateVideoRegionSizeForFrame(frame)) {
-            // Trigger the main thread to recreate the decoder
-            SDL_Event event;
+            SDL_Event event = {};
             event.type = SDL_RENDER_DEVICE_RESET;
             SDL_PushEvent(&event);
             return;
@@ -603,6 +664,9 @@ public:
         if (hasDisplayLink()) {
             // Move the buffers into a new AVFrame
             AVFrame* newFrame = av_frame_alloc();
+            if (newFrame == nullptr) {
+                return;
+            }
             av_frame_move_ref(newFrame, frame);
 
             // Replace any existing unrendered frame with this new one
@@ -611,6 +675,7 @@ public:
             SDL_LockMutex(m_FrameLock);
             if (m_LatestUnrenderedFrame != nullptr) {
                 oldFrame = m_LatestUnrenderedFrame;
+                m_PresentationCounters->superseded.fetch_add(1, std::memory_order_relaxed);
             }
             m_LatestUnrenderedFrame = newFrame;
             SDL_UnlockMutex(m_FrameLock);
@@ -828,7 +893,8 @@ public:
             m_MetalDisplayLink = [[CAMetalDisplayLink alloc] initWithMetalLayer:m_MetalLayer];
             m_MetalDisplayLink.preferredFrameLatency = 1.0f;
             m_MetalDisplayLink.preferredFrameRateRange = m_FrameRateRange;
-            m_MetalDisplayLink.delegate = [[DisplayLinkDelegate alloc] initWithRenderer:this];
+            m_MetalDisplayLinkDelegate = [[DisplayLinkDelegate alloc] initWithRenderer:this];
+            m_MetalDisplayLink.delegate = m_MetalDisplayLinkDelegate;
             [m_MetalDisplayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
         }
     }
@@ -841,7 +907,11 @@ public:
             }
 
             [m_MetalDisplayLink invalidate];
+            m_MetalDisplayLink.delegate = nil;
+            [m_MetalDisplayLink release];
+            [m_MetalDisplayLinkDelegate release];
             m_MetalDisplayLink = nullptr;
+            m_MetalDisplayLinkDelegate = nullptr;
         }
     }
 
@@ -947,12 +1017,23 @@ public:
         }
     }
 
+    std::optional<PresentationStats> presentationStats() const override {
+        const auto& counters = *m_PresentationCounters;
+        return PresentationStats {
+            counters.submitted.load(std::memory_order_relaxed),
+            counters.superseded.load(std::memory_order_relaxed),
+            counters.presented.load(std::memory_order_relaxed)
+        };
+    }
+
 private:
+    const std::shared_ptr<MetalPresentationCounters> m_PresentationCounters = std::make_shared<MetalPresentationCounters>();
     bool m_HwAccel;
     SDL_Window* m_Window;
     AVBufferRef* m_HwContext;
     CAMetalLayer* m_MetalLayer;
     CAMetalDisplayLink* m_MetalDisplayLink API_AVAILABLE(macos(14.0));
+    DisplayLinkDelegate* m_MetalDisplayLinkDelegate;
     CAFrameRateRange m_FrameRateRange;
     AVFrame* m_LatestUnrenderedFrame;
     SDL_mutex* m_FrameLock;
@@ -972,6 +1053,7 @@ private:
     int m_LastFrameHeight;
     int m_LastDrawableWidth;
     int m_LastDrawableHeight;
+    QRect m_VideoBounds;
 };
 
 @implementation DisplayLinkDelegate {

@@ -1,6 +1,8 @@
 #include "streaming/session.h"
+#include "streaming/sessioncontrol.h"
 
 #include <Limelight.h>
+#include <QCoreApplication>
 #include "SDL_compat.h"
 
 #include <string.h>
@@ -237,6 +239,23 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
             (event->keysym.mod & KMOD_CTRL) &&
             (event->keysym.mod & KMOD_ALT) &&
             (event->keysym.mod & KMOD_SHIFT)) {
+#ifdef Q_OS_MACOS
+        if (event->keysym.scancode == SDL_SCANCODE_U && !(event->keysym.mod & KMOD_GUI)) {
+            if (!event->repeat) {
+                SessionControl::revokeFrame();
+                Session::get()->showStatusMessage(QCoreApplication::translate(
+                    "StreamControls", "Current view sharing cleared"));
+            }
+            return;
+        }
+        if (event->keysym.scancode == SDL_SCANCODE_Y && !(event->keysym.mod & KMOD_GUI)) {
+            if (!event->repeat && !SessionControl::requestFrame()) {
+                Session::get()->showStatusMessage(QCoreApplication::translate(
+                    "StreamControls", "Share Current View requires an active SDR Metal stream"));
+            }
+            return;
+        }
+#endif
         // First we test the SDLK combos for matches,
         // that way we ensure that latin keyboard users
         // can match to the key they see on their keyboards.

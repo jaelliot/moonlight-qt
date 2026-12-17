@@ -105,6 +105,7 @@ public:
     NvAddress remoteAddress;
     NvAddress ipv6Address;
     NvAddress manualAddress;
+    bool preferManualAddress = false;
     QByteArray macAddress;
     QString name;
     bool hasCustomName;

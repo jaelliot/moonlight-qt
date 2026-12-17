@@ -122,6 +122,8 @@ public:
         return m_OverlayManager;
     }
 
+    void showStatusMessage(const QString& message);
+
     void flushWindowEvents();
 
     void setShouldExit(bool quitHostApp = false);
@@ -251,6 +253,7 @@ private:
     DECODER_RENDERER_CALLBACKS m_VideoCallbacks;
     AUDIO_RENDERER_CALLBACKS m_AudioCallbacks;
     NvComputer* m_Computer;
+    QString m_StreamHostAddress;
     NvApp m_App;
     SDL_Window* m_Window;
     IVideoDecoder* m_VideoDecoder;
@@ -261,6 +264,7 @@ private:
     bool m_UnexpectedTermination;
     SdlInputHandler* m_InputHandler;
     int m_MouseEmulationRefCount;
+    Uint32 m_StatusOverlayUntil = 0;
     int m_FlushingWindowEventsRef;
     QStringList m_LaunchWarnings;
     bool m_ShouldExit;

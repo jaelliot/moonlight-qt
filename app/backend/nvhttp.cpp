@@ -52,6 +52,10 @@ NvHTTP::NvHTTP(NvComputer* computer, QNetworkAccessManager* nam) :
 
 void NvHTTP::setServerCert(QSslCertificate serverCert)
 {
+    if (serverCert != m_ServerCert && m_PinnedNam) {
+        delete m_PinnedNam;
+        m_PinnedNam = nullptr;
+    }
     m_ServerCert = serverCert;
 }
 
@@ -531,7 +535,21 @@ NvHTTP::openConnection(QUrl url,
     // Port must be set
     Q_ASSERT(url.port(0) != 0);
 
+    auto* network = m_Nam;
+    if (url.scheme() == QStringLiteral("https")) {
+        if (m_ServerCert.isNull()) {
+            throw GfeHttpResponseException(401, "Missing paired server certificate");
+        }
+        // Every cached TLS connection in this manager has the same expected peer.
+        if (!m_PinnedNam) {
+            m_PinnedNam = new QNetworkAccessManager(this);
+            m_PinnedNam->setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+        }
+        network = m_PinnedNam;
+    }
+
     QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
 
     // Add our client certificate
     request.setSslConfiguration(IdentityManager::get()->getSslConfig());
@@ -551,16 +569,26 @@ NvHTTP::openConnection(QUrl url,
     request.setAttribute(QNetworkRequest::ConnectionCacheExpiryTimeoutSecondsAttribute, 0);
 #endif
 
-    auto sslErrorsConnection = connect(m_Nam, &QNetworkAccessManager::sslErrors, this, &NvHTTP::handleSslErrors);
     QNetworkReply* reply;
     if (postBody != nullptr) {
         if (!contentType.isEmpty()) {
             request.setHeader(QNetworkRequest::ContentTypeHeader, contentType);
         }
-        reply = m_Nam->post(request, *postBody);
+        reply = network->post(request, *postBody);
     }
     else {
-        reply = m_Nam->get(request);
+        reply = network->get(request);
+    }
+    if (network == m_PinnedNam) {
+        connect(reply, &QNetworkReply::sslErrors, this, [this, reply](const QList<QSslError>& errors) {
+            handleSslErrors(reply, errors);
+        });
+        connect(reply, &QNetworkReply::encrypted, reply, [reply, expected = m_ServerCert]() {
+            if (reply->sslConfiguration().peerCertificate() != expected) {
+                reply->setProperty("paired_certificate_mismatch", true);
+                reply->abort();
+            }
+        });
     }
     QEventLoop loop;
 
@@ -607,9 +635,8 @@ NvHTTP::openConnection(QUrl url,
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 3, 0)
     // If we couldn't use fine-grained connection idle timeouts, kill them all now
-    m_Nam->clearAccessCache();
+    network->clearAccessCache();
 #endif
-    disconnect(sslErrorsConnection);
 
     // Handle error
     if (reply->error() != QNetworkReply::NoError)
@@ -618,7 +645,8 @@ NvHTTP::openConnection(QUrl url,
             qWarning() << url.path() << "request failed with error:" << reply->error();
         }
 
-        if (reply->error() == QNetworkReply::SslHandshakeFailedError) {
+        if (reply->error() == QNetworkReply::SslHandshakeFailedError ||
+                reply->property("paired_certificate_mismatch").toBool()) {
             // This will trigger falling back to HTTP for the serverinfo query
             // then pairing again to get the updated certificate.
             GfeHttpResponseException exception(401, "Server certificate mismatch");
