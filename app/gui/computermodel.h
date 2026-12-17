@@ -19,7 +19,10 @@ class ComputerModel : public QAbstractListModel
         WakeableRole,
         StatusUnknownRole,
         ServerSupportedRole,
-        DetailsRole
+        DetailsRole,
+        ActiveAddressRole,
+        ManualAddressRole,
+        PreferManualAddressRole
     };
 
 public:
@@ -45,6 +48,7 @@ public:
     Q_INVOKABLE void wakeComputer(int computerIndex);
 
     Q_INVOKABLE void renameComputer(int computerIndex, QString name);
+    Q_INVOKABLE void setPreferManualAddress(int computerIndex, bool preferred);
 
     Q_INVOKABLE Session* createSessionForCurrentGame(int computerIndex);
 

@@ -1,6 +1,8 @@
 #include "input.h"
+#include "streaming/session.h"
 
 #include <Limelight.h>
+#include <QCoreApplication>
 #include <AppKit/NSPasteboard.h>
 #include <cstring>
 
@@ -37,7 +39,7 @@ bool SdlInputHandler::pasteMacClipboard()
         return false;
     }
     if (!refreshClipboardOffer()) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not queue Mac clipboard ownership");
+        Session::get()->showStatusMessage(QCoreApplication::translate("StreamControls", "Paste unavailable. Try again."));
         return true;
     }
 
@@ -45,7 +47,7 @@ bool SdlInputHandler::pasteMacClipboard()
     const auto length = text ? std::strlen(text) : 0;
     if (length > LI_MAX_CLIPBOARD_PASTE_BYTES) {
         SDL_free(text);
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Mac clipboard exceeds the native paste limit");
+        Session::get()->showStatusMessage(QCoreApplication::translate("StreamControls", "Clipboard text exceeds the 16 KiB paste limit"));
         return true;
     }
     const bool offerText = length > 0;
@@ -64,7 +66,7 @@ bool SdlInputHandler::pasteMacClipboard()
         m_MacClipboardOfferPending = false;
     }
     else {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not queue native clipboard paste");
+        Session::get()->showStatusMessage(QCoreApplication::translate("StreamControls", "Paste unavailable. Try again."));
     }
     return true;
 }

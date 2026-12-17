@@ -12,13 +12,20 @@ BUILD_FOLDER=$BUILD_ROOT/build-$BUILD_CONFIG
 DEPLOY_FOLDER=$BUILD_ROOT/deploy-$BUILD_CONFIG
 INSTALLER_FOLDER=$BUILD_ROOT/installer-$BUILD_CONFIG
 
-LINUXDEPLOY=linuxdeploy-$(uname -m).AppImage
+ARCH=$(uname -m)
+LINUXDEPLOY=linuxdeploy-$ARCH.AppImage
 
 if [ -n "$CI_VERSION" ]; then
   VERSION=$CI_VERSION
 else
   VERSION=`cat $SOURCE_ROOT/app/version.txt`
 fi
+
+APPIMAGE_NAME="RenderSeat-$VERSION-$ARCH.AppImage"
+BUILD_REVISION=${RENDERSEAT_BUILD_REVISION:-$(git rev-parse --short=12 HEAD)} || fail "Set RENDERSEAT_BUILD_REVISION or build from a Git checkout"
+case "$BUILD_REVISION" in
+  ''|*[!a-zA-Z0-9._-]*) fail "Invalid RenderSeat build revision" ;;
+esac
 
 command -v qmake6 >/dev/null 2>&1 || fail "Unable to find 'qmake6' in your PATH!"
 command -v $LINUXDEPLOY >/dev/null 2>&1 || fail "Unable to find '$LINUXDEPLOY' in your PATH!"
@@ -46,7 +53,8 @@ pushd $BUILD_FOLDER
 # work even in X11. To avoid this, we will disable Wayland support for the AppImage.
 #
 # We disable DRM support because linuxdeploy doesn't bundle the appropriate libraries for Qt EGLFS.
-qmake6 $SOURCE_ROOT/moonlight-qt.pro CONFIG+=disable-wayland CONFIG+=disable-libdrm PREFIX=$DEPLOY_FOLDER/usr DEFINES+=APP_IMAGE || fail "Qmake failed!"
+qmake6 "$SOURCE_ROOT/moonlight-qt.pro" CONFIG+=disable-wayland CONFIG+=disable-libdrm \
+  "PREFIX=$DEPLOY_FOLDER/usr" DEFINES+=APP_IMAGE "RENDERSEAT_BUILD_REVISION=$BUILD_REVISION" || fail "Qmake failed!"
 popd
 
 echo Compiling Moonlight in $BUILD_CONFIG configuration
@@ -58,6 +66,11 @@ echo Deploying to staging directory
 pushd $BUILD_FOLDER
 make install || fail "Make install failed!"
 popd
+
+# Keep Icon=moonlight for desktop integration and use the RenderSeat artwork
+# for the AppDir thumbnail. The scalable desktop icon remains in usr/share.
+cp "$SOURCE_ROOT/app/res/renderseat.png" "$DEPLOY_FOLDER/moonlight.png" || fail "Unable to stage AppImage icon!"
+ln -s moonlight.png "$DEPLOY_FOLDER/.DirIcon" || fail "Unable to create .DirIcon!"
 
 export QML_SOURCES_PATHS=$SOURCE_ROOT/app/gui
 export QMAKE=qmake6
@@ -128,7 +141,7 @@ pushd $INSTALLER_FOLDER
 # software decoding. The host always provides libva on systems where VA-API is
 # usable, so link against it at runtime instead (the AppRun shim above keeps a
 # bundled last-resort copy for hosts without libva).
-VERSION=$VERSION $LINUXDEPLOY --appdir $DEPLOY_FOLDER \
+LINUXDEPLOY_OUTPUT_VERSION="$VERSION" LDAI_OUTPUT="$APPIMAGE_NAME" "$LINUXDEPLOY" --appdir "$DEPLOY_FOLDER" \
   --library=/usr/local/lib/libSDL3.so.0 \
   --plugin qt \
   --custom-apprun $APP_RUN \
@@ -137,6 +150,7 @@ VERSION=$VERSION $LINUXDEPLOY --appdir $DEPLOY_FOLDER \
   --exclude-library=libva-wayland.so* \
   --exclude-library=libva-x11.so* \
   --output appimage || fail "linuxdeploy failed!"
+[ -s "$APPIMAGE_NAME" ] || fail "Expected AppImage was not created: $APPIMAGE_NAME"
 popd
 
 echo Build successful

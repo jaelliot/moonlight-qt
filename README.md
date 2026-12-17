@@ -1,13 +1,16 @@
-# Moonlight PC
+# RenderSeat Client
 
-[Moonlight PC](https://moonlight-stream.org) is an open source PC client for NVIDIA GameStream and [Sunshine](https://github.com/LizardByte/Sunshine).
+<img src="app/res/moonlight.svg" alt="RenderSeat app icon" width="96">
 
-Moonlight also has mobile versions for [Android](https://github.com/moonlight-stream/moonlight-android) and [iOS](https://github.com/moonlight-stream/moonlight-ios).
+RenderSeat Client streams a remote workstation for game development. It is based on
+[Moonlight PC](https://moonlight-stream.org) and pairs with
+[RenderSeat Host](https://github.com/jaelliot/Sunshine) or other compatible GameStream hosts.
+The reference development setup uses an Apple Silicon Mac and the X11 desktop on Compute2.
 
-You can follow development on our [Discord server](https://moonlight-stream.org/discord) and help translate Moonlight into your language on [Weblate](https://hosted.weblate.org/projects/moonlight/moonlight-qt/).
+Upstream Moonlight has mobile versions for [Android](https://github.com/moonlight-stream/moonlight-android) and [iOS](https://github.com/moonlight-stream/moonlight-ios), plus a [Discord community](https://moonlight-stream.org/discord) and [translation project](https://hosted.weblate.org/projects/moonlight/moonlight-qt/).
 
- [![Build](https://img.shields.io/github/actions/workflow/status/moonlight-stream/moonlight-qt/build.yml?branch=master)](https://github.com/moonlight-stream/moonlight-qt/actions/workflows/build.yml?query=branch%3Amaster)
- [![Downloads](https://img.shields.io/github/downloads/moonlight-stream/moonlight-qt/total)](https://github.com/moonlight-stream/moonlight-qt/releases)
+ [![Upstream Moonlight build](https://img.shields.io/github/actions/workflow/status/moonlight-stream/moonlight-qt/build.yml?branch=master)](https://github.com/moonlight-stream/moonlight-qt/actions/workflows/build.yml?query=branch%3Amaster)
+ [![Upstream Moonlight downloads](https://img.shields.io/github/downloads/moonlight-stream/moonlight-qt/total)](https://github.com/moonlight-stream/moonlight-qt/releases)
  [![Translation Status](https://hosted.weblate.org/widgets/moonlight/-/moonlight-qt/svg-badge.svg)](https://hosted.weblate.org/projects/moonlight/moonlight-qt/)
 
 ## Features
@@ -23,10 +26,80 @@ You can follow development on our [Discord server](https://moonlight-stream.org/
  - Ctrl+Alt+Shift+P opens Settings from a desktop stream and leaves the host app running
 
 On macOS, **Command+Shift+W** or the streaming window’s close button disconnects
-and leaves the host application running. The local client also accepts
-`Moonlight session status`, `Moonlight session focus`, and
-`Moonlight session disconnect`. An IDE can pass the identifier returned by
-`status` to either action to avoid acting on a different stream after reconnect.
+and leaves the host application running.
+
+Open a computer tile’s menu to see its connected address and enable
+**Prefer saved address** for an address added manually. RenderSeat checks
+that address first and can fall back to the other known addresses. For
+a host reachable over Tailscale, add its Tailscale address and enable this preference before
+verifying a Tailscale Desktop stream.
+
+### Session identity for Rider, VS Code, and agents
+
+Use the executable in the installed Mac bundle as the local session interface.
+It works from an IDE or terminal running as the same macOS user as RenderSeat.
+
+```sh
+client=/Applications/RenderSeat.app/Contents/MacOS/Moonlight
+"$client" session build-json
+"$client" session status-json
+"$client" session watch
+```
+
+`status-json` returns a schema 1 snapshot. `watch` prints the first snapshot and
+each observed change as newline-delimited JSON. The states are `streaming`,
+`idle`, and `unavailable`. Clear any selected session on idle, unavailable,
+an unknown schema, or watcher exit. Use a fresh snapshot before an action.
+
+| Field | Meaning |
+| --- | --- |
+| `host_id`, `host_name` | Saved paired host UUID and display name |
+| `host_address` | Host address used to launch the current stream |
+| `app_id`, `app_name` | Streamed app on that host, such as Desktop |
+| `stream_id` | Opaque UUID assigned when this connection succeeds. Reconnecting creates a new UUID. |
+| `renderer_epoch` | Generation of the client renderer within this stream. Recreation invalidates shared frames. |
+| `build_revision` | Revision compiled into the running client |
+| `can_share_view`, `shared_frame` | Mac frame-sharing availability and the current shared frame ID when present |
+
+Use `stream "Workstation" "Desktop"` to launch through the existing client.
+Wait for the matching host and app in `watch`. If the stream is already
+active, pass its current UUID to `session focus UUID` or
+`session disconnect UUID`. A command for a superseded UUID returns
+`error stale-stream` while another stream is active. The original plain-text
+`session status` and numeric IDs remain available to existing scripts.
+
+### Share the current view with an agent
+
+With the Mac stream focused, press **Control+Option+Shift+Y** once. The SDR
+Metal renderer publishes the next presented composition with the visible video
+bounds and a timestamp. An IDE or agent uses `session view UUID` to read the
+local PNG path after `shared_frame` appears in the snapshot. Check
+`stream_id`, `renderer_epoch`, and `frame_id` again immediately after loading
+the PNG. The stream displays a confirmation when the frame is ready.
+Press **Control+Option+Shift+U** to clear the published frame or cancel a
+share in progress. A new share, renderer recreation, or disconnect also
+expires the previous frame. A fresh share is appropriate before giving screen-dependent
+instructions. Use Unreal queries for the current level, selection, and play
+state.
+
+On Mac Metal streams, the performance overlay shows cumulative frames
+submitted to Metal, superseded before drawing, and presented to the
+display. Renderer submission time measures the time in the submission call.
+
+Apache Guacamole gives a live tunnel its own UUID and reports tunnel state
+changes. RustDesk tracks the peer, connection, and window identities, and
+checks the current window when routing input. These are direct precedents for
+tracking a saved workstation and the current RenderSeat connection.
+[Guacamole tunnel API](https://guacamole.apache.org/doc/guacamole-common-js/Guacamole.HTTPTunnel.html) ·
+[RustDesk connection manager](https://github.com/rustdesk/rustdesk/blob/master/src/ui/cm.tis) ·
+[RustDesk window input routing](https://github.com/rustdesk/rustdesk/blob/master/src/flutter_ffi.rs)
+
+The desktop ScreenCast portal scopes capture to a session and documents which
+stream identifiers can be recycled. LiveKit treats a full reconnect as a
+fresh join. RenderSeat uses a new stream UUID after reconnect and invalidates
+the frame when the renderer changes.
+[Desktop ScreenCast portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) ·
+[LiveKit connection lifecycle](https://docs.livekit.io/intro/basics/connect/)
 
 ### macOS clipboard paste
 
@@ -40,6 +113,15 @@ clipboard. A host without native clipboard support receives the regular key
 shortcut.
 
 ## Downloads
+- [RenderSeat Client releases](https://github.com/jaelliot/moonlight-qt/releases)
+
+For private Mac updates, open the staged package in macOS Installer when
+RenderSeat is closed. Installer replaces `/Applications/RenderSeat.app` and
+keeps the saved hosts. If macOS asks for Local Network access after a signing
+change, allow access to connect to Compute2 over the LAN. You can turn off
+automatic discovery in Settings if you use a saved host.
+
+### Upstream Moonlight packages
 - [Windows, macOS, and Steam Link](https://github.com/moonlight-stream/moonlight-qt/releases)
 - [Snap (for Ubuntu-based Linux distros)](https://snapcraft.io/moonlight)
 - [Flatpak (for other Linux distros)](https://flathub.org/apps/details/com.moonlight_stream.Moonlight)
@@ -116,7 +198,7 @@ for different architectures, which handle building deps and extra linking for yo
 3. Open the project in Qt Creator or build from qmake on the command line.
     * To build a binary for use on non-development machines, use the scripts in the `scripts` folder.
         * For Windows builds, use `scripts\build-arch.bat` and `scripts\generate-bundle.bat`. Execute these scripts from the root of the repository within a Qt command prompt. Ensure  7-Zip binary directory is on your `%PATH%`.
-        * For macOS builds, use `scripts/generate-dmg.sh`. Execute this script from the root of the repository and ensure Qt's `bin` folder is in your `$PATH`.
+        * For macOS builds, run `bash scripts/generate-dmg.sh Release` from the repository root with Qt's `bin` directory on `PATH`. Apple Silicon is the default. Set `RENDERSEAT_MAC_ARCH=universal` for the dual-architecture package. Preview builds can provide `RENDERSEAT_BUILD_REVISION` to record a revision that includes the intended local patches.
         * For Steam Link builds, run `scripts/build-steamlink-app.sh` from the root of the repository.
     * To build from the command line for development use on macOS or Linux, run `qmake6 moonlight-qt.pro` then `make debug` or `make release`.
         * The final binary will be placed in `app/moonlight`.

@@ -29,7 +29,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           submodules: 'recursive'
           fetch-depth: 1
@@ -45,18 +45,19 @@ jobs:
           npm install --global create-dmg
 
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        id: qt-desktop
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           cache: true
           set-env: ${{ runner.os != 'Windows' }}
           add-tools-to-path: ${{ runner.os != 'Windows' }}
-          tools: ${{ runner.os == 'Windows' && 'tools_qtcreator_gui' || '' }}
           version: ${{ matrix.qt_version }}
           aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@073e34d7c2ab4ae6961ed7cca690b3abd5ba5a7e'
 
       - name: Install Qt ARM64 (Windows)
+        id: qt-arm64
         if: runner.os == 'Windows'
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           cache: true
           set-env: false
@@ -71,7 +72,7 @@ jobs:
           set "PATH=%QT_PATH%;%PATH%"
           scripts\build-arch.bat Release x64
         env:
-          QT_PATH: ${{ runner.workspace }}\Qt\${{ matrix.qt_version }}\msvc2022_64\bin
+          QT_PATH: ${{ steps.qt-desktop.outputs.qt-root-dir }}\bin
 
       - name: Build ARM64 binaries (Windows)
         if: runner.os == 'Windows'
@@ -80,9 +81,11 @@ jobs:
           set "PATH=%QT_PATH%;%PATH%"
           scripts\build-arch.bat Release arm64
         env:
-          QT_PATH: ${{ runner.workspace }}\Qt\${{ matrix.qt_version }}\msvc2022_arm64\bin
+          QT_PATH: ${{ steps.qt-arm64.outputs.qt-root-dir }}\bin
 
       - name: Build Package
+        env:
+          RENDERSEAT_MAC_ARCH: universal
         shell: pwsh
         run: |
           if ($Env:RUNNER_OS -eq "Windows") {
@@ -91,8 +94,44 @@ jobs:
             bash scripts/generate-dmg.sh Release
           }
 
+      - name: Test macOS session controls and inspect disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          source_dir="$PWD"
+          fixture_dir=$(mktemp -d)
+          (
+            cd "$fixture_dir"
+            qmake "$source_dir/tests/session-control.pro"
+            make -j"$(sysctl -n hw.logicalcpu)"
+            ./session-control-test
+          )
+
+          images=(build/installer-Release/RenderSeat-*-macos-universal.dmg)
+          test "${#images[@]}" -eq 1
+          test -f "${images[0]}"
+          shasum -a 256 "${images[0]}"
+          hdiutil verify "${images[0]}"
+
+          mount_dir=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "${images[0]}"
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          contents="$mount_dir/RenderSeat.app/Contents"
+          binary="$contents/MacOS/Moonlight"
+          plist="$contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.moonlight-stream.Moonlight
+          test "$(plutil -extract CFBundleDisplayName raw "$plist")" = RenderSeat
+          plutil -extract LSMinimumSystemVersion raw "$plist"
+          cmp app/moonlight.icns "$contents/Resources/moonlight.icns"
+          lipo "$binary" -verify_arch arm64 x86_64
+          otool -L "$binary"
+          xcrun vtool -show-build "$binary"
+          arch -arm64 "$binary" session build-json | tee "$fixture_dir/build.json"
+          grep -F "$(git rev-parse --short=12 HEAD)" "$fixture_dir/build.json"
+
       - name: Upload Binaries (Windows x64)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: runner.os == 'Windows'
         with:
           name: Moonlight-${{ runner.os }}-x64-${{ env.CI_VERSION }}
@@ -100,7 +139,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Binaries (Windows arm64)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: runner.os == 'Windows'
         with:
           name: Moonlight-${{ runner.os }}-arm64-${{ env.CI_VERSION }}
@@ -108,16 +147,16 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Binaries (macOS)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: runner.os == 'macOS'
         with:
-          name: Moonlight-${{ runner.os }}-${{ env.CI_VERSION }}
+          name: RenderSeat-${{ runner.os }}-${{ env.CI_VERSION }}
           path: build/installer-Release/*.dmg
           compression-level: 0
           if-no-files-found: error
 
       - name: Upload Symbols
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: zDevDbgSyms-${{ runner.os }}-${{ env.CI_VERSION }}
           path: |

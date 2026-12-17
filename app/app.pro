@@ -550,8 +550,8 @@ unix:!macx: {
 win32 {
     RC_ICONS = moonlight.ico
     QMAKE_TARGET_COMPANY = Moonlight Game Streaming Project
-    QMAKE_TARGET_DESCRIPTION = Moonlight Game Streaming Client
-    QMAKE_TARGET_PRODUCT = Moonlight
+    QMAKE_TARGET_DESCRIPTION = RenderSeat Streaming Client
+    QMAKE_TARGET_PRODUCT = RenderSeat
 
     CONFIG -= embed_manifest_exe
     QMAKE_LFLAGS += /MANIFEST:embed /MANIFESTINPUT:$${PWD}/Moonlight.exe.manifest
@@ -583,3 +583,5 @@ macx {
 
 VERSION = "$$cat(version.txt)"
 DEFINES += VERSION_STR=\\\"$$cat(version.txt)\\\"
+isEmpty(RENDERSEAT_BUILD_REVISION): RENDERSEAT_BUILD_REVISION = development
+DEFINES += RENDERSEAT_BUILD_REVISION=\\\"$$RENDERSEAT_BUILD_REVISION\\\"

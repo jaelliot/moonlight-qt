@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=Moonlight
-Comment=Stream games and other applications from another PC running Sunshine or GeForce Experience
+Name=RenderSeat
+Comment=Stream a remote desktop from RenderSeat Host or another compatible host
 Exec=moonlight
 Icon=moonlight
 Terminal=false

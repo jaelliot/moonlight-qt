@@ -43,6 +43,12 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
         return computer->state == NvComputer::CS_UNKNOWN;
     case ServerSupportedRole:
         return computer->isSupportedServerVersion;
+    case ActiveAddressRole:
+        return computer->state == NvComputer::CS_ONLINE ? computer->activeAddress.toString() : QString();
+    case ManualAddressRole:
+        return computer->manualAddress.isNull() ? QString() : computer->manualAddress.toString();
+    case PreferManualAddressRole:
+        return computer->preferManualAddress;
     case DetailsRole: {
         QString state, pairState;
 
@@ -111,6 +117,9 @@ QHash<int, QByteArray> ComputerModel::roleNames() const
     names[StatusUnknownRole] = "statusUnknown";
     names[ServerSupportedRole] = "serverSupported";
     names[DetailsRole] = "details";
+    names[ActiveAddressRole] = "activeAddress";
+    names[ManualAddressRole] = "manualAddress";
+    names[PreferManualAddressRole] = "preferManualAddress";
 
     return names;
 }
@@ -178,6 +187,19 @@ void ComputerModel::renameComputer(int computerIndex, QString name)
     Q_ASSERT(computerIndex >= 0 && computerIndex < m_Computers.count());
 
     m_ComputerManager->renameHost(m_Computers[computerIndex], name);
+}
+
+void ComputerModel::setPreferManualAddress(int computerIndex, bool preferred)
+{
+    NvComputer* computer = m_Computers.value(computerIndex);
+    if (!computer) {
+        return;
+    }
+    {
+        QWriteLocker lock(&computer->lock);
+        computer->preferManualAddress = preferred;
+    }
+    m_ComputerManager->clientSideAttributeUpdated(computer);
 }
 
 QString ComputerModel::generatePinString()

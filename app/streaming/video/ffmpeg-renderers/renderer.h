@@ -3,6 +3,7 @@
 #include "SDL_compat.h"
 
 #include <array>
+#include <optional>
 
 #include "streaming/video/decoder.h"
 #include "streaming/video/overlaymanager.h"
@@ -180,6 +181,14 @@ public:
     // Synchronized via the render lock
     // NOT synchronized with notifyOverlayUpdated()
     virtual void renderFrame(AVFrame* frame) = 0;
+
+    struct PresentationStats {
+        uint64_t submitted;
+        uint64_t superseded;
+        uint64_t presented;
+    };
+
+    virtual std::optional<PresentationStats> presentationStats() const { return std::nullopt; }
 
     enum class InitFailureReason
     {

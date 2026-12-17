@@ -217,6 +217,7 @@ private:
 
     NvAddress m_Address;
     QNetworkAccessManager* m_Nam;
+    QNetworkAccessManager* m_PinnedNam = nullptr;
     QSslCertificate m_ServerCert;
     bool m_UseTrueUid;
 };
