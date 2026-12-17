@@ -124,7 +124,7 @@ jobs:
           test "$(plutil -extract CFBundleDisplayName raw "$plist")" = RenderSeat
           plutil -extract LSMinimumSystemVersion raw "$plist"
           cmp app/moonlight.icns "$contents/Resources/moonlight.icns"
-          lipo -verify_arch arm64 x86_64 "$binary"
+          lipo "$binary" -verify_arch arm64 x86_64
           otool -L "$binary"
           xcrun vtool -show-build "$binary"
           arch -arm64 "$binary" session build-json | tee "$fixture_dir/build.json"
